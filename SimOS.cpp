@@ -1,8 +1,10 @@
 #include "SimOS.h"
 #include <algorithm>
 
-SimOS::SimOS(int disks) {
-    if (disks < 0) throw std::invalid_argument("Negative disk count");
+SimOS::SimOS(int disks, Index bytes, unsigned int size) : pageSize(size) {
+    if (disks < 0 || !size || bytes < size)
+        throw std::invalid_argument("Require nonnegative disk count and at least one full nonzero page");
+    capacity = bytes / size;
     active.resize(disks);
     queues.resize(disks);
 }
@@ -103,6 +105,7 @@ void SimOS::Cleanup(int pid) {
         std::erase_if(queues[d], [pid](const auto& r) { return r.PID == pid; });
         if (active[d].PID == pid) AdvanceDisk(static_cast<int>(d));
     }
+    std::erase_if(frames, [pid](const auto& f) { return f.second.pid == pid; });
 }
 
 void SimOS::SimExit() {
@@ -132,6 +135,39 @@ void SimOS::SimExit() {
         }
     }
     ScheduleNextProcess();
+}
+
+void SimOS::AccessMemoryAddress(Index address) {
+    ValidCPU();
+    int pid = cpu;
+    Index page = address / pageSize;
+    ++tick;
+    for (auto& [id, f] : frames) {
+        if (f.pid == pid && f.page == page) {
+            f.last = tick;
+            return;
+        }
+    }
+    ++faults;
+    Index victim = 0;
+    if (frames.size() < capacity) {
+        while (frames.count(victim)) ++victim;
+    } else {
+        Index oldest = tick + 1;
+        for (auto& [id, f] : frames) {
+            if (f.last < oldest) {
+                oldest = f.last;
+                victim = id;
+            }
+        }
+    }
+    frames[victim] = {pid, page, tick};
+}
+
+MemoryUsage SimOS::GetMemory() {
+    MemoryUsage out;
+    for (auto& [id, f] : frames) out.push_back({f.page, id, f.pid});
+    return out;
 }
 
 int SimOS::GetCPU() { return cpu; }

@@ -13,12 +13,21 @@ struct FileReadRequest
     std::string fileName{""};
 };
 
+struct MemoryItem
+{
+    unsigned long long pageNumber;
+    unsigned long long frameNumber;
+    int PID;
+};
+
+using MemoryUsage = std::vector<MemoryItem>;
+
 constexpr int NO_PROCESS{0};
 
 class SimOS
 {
 public:
-    explicit SimOS(int numberOfDisks);
+    SimOS(int numberOfDisks, unsigned long long amountOfRAM, unsigned int pageSize);
 
     void NewProcess();
     void SimFork();
@@ -27,9 +36,12 @@ public:
     void TimerInterrupt();
     void DiskReadRequest(int diskNumber, std::string fileName);
     void DiskJobCompleted(int diskNumber);
+    void AccessMemoryAddress(unsigned long long address);
 
+    unsigned long long GetPageFaults() const { return faults; }
     int GetCPU();
     std::deque<int> GetReadyQueue();
+    MemoryUsage GetMemory();
     FileReadRequest GetDisk(int diskNumber);
     std::deque<FileReadRequest> GetDiskQueue(int diskNumber);
 
@@ -44,7 +56,13 @@ private:
         bool waiting{false};
     };
 
+    using Index = unsigned long long;
+    struct Frame { int pid; Index page, last; };
+    std::map<Index, Frame> frames;
+    Index tick = 0, faults = 0;
+
     int cpu = NO_PROCESS, nextPID = 1;
+    Index pageSize, capacity;
     std::deque<int> ready;
     std::map<int, ProcessInfo> processes;
     std::vector<FileReadRequest> active;
