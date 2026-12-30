@@ -1,5 +1,8 @@
 #ifndef SIMOS_H
 #define SIMOS_H
+#include <list>
+#include <queue>
+#include <unordered_map>
 #include <string>
 #include <vector>
 #include <deque>
@@ -38,7 +41,7 @@ public:
     void DiskJobCompleted(int diskNumber);
     void AccessMemoryAddress(unsigned long long address);
 
-    unsigned long long GetPageFaults() const { return faults; }
+    unsigned long long GetPageFaults() const { return memory.faults; }
     int GetCPU();
     std::deque<int> GetReadyQueue();
     MemoryUsage GetMemory();
@@ -57,9 +60,24 @@ private:
     };
 
     using Index = unsigned long long;
-    struct Frame { int pid; Index page, last; };
-    std::map<Index, Frame> frames;
-    Index tick = 0, faults = 0;
+    using Page = std::pair<int, Index>;
+    struct Hash {
+        size_t operator()(Page key) const {
+            return std::hash<Index>{}(key.second) ^ (std::hash<int>{}(key.first) * 2654435761u);
+        }
+    };
+    struct Memory {
+        std::list<MemoryItem> recent;
+        std::unordered_map<Page, std::list<MemoryItem>::iterator, Hash> lookup;
+        std::priority_queue<Index, std::vector<Index>, std::greater<Index>> freeFrames;
+        Index next = 0, faults = 0;
+
+        Memory() = default;
+        Memory(const Memory& other);
+        Memory(Memory&&) = default;
+        Memory& operator=(Memory&&) = default;
+        Memory& operator=(const Memory& other) { return *this = Memory(other); }
+    } memory;
 
     int cpu = NO_PROCESS, nextPID = 1;
     Index pageSize, capacity;

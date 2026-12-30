@@ -105,7 +105,13 @@ void SimOS::Cleanup(int pid) {
         std::erase_if(queues[d], [pid](const auto& r) { return r.PID == pid; });
         if (active[d].PID == pid) AdvanceDisk(static_cast<int>(d));
     }
-    std::erase_if(frames, [pid](const auto& f) { return f.second.pid == pid; });
+    for (auto it = memory.recent.begin(); it != memory.recent.end();) {
+        if (it->PID == pid) {
+            memory.freeFrames.push(it->frameNumber);
+            memory.lookup.erase({pid, it->pageNumber});
+            it = memory.recent.erase(it);
+        } else ++it;
+    }
 }
 
 void SimOS::SimExit() {
@@ -137,37 +143,46 @@ void SimOS::SimExit() {
     ScheduleNextProcess();
 }
 
+// Iterators in a copied index must point into the new list.
+SimOS::Memory::Memory(const Memory& other)
+    : recent(other.recent), freeFrames(other.freeFrames), next(other.next), faults(other.faults) {
+    for (auto it = recent.begin(); it != recent.end(); ++it)
+        lookup.emplace(Page{it->PID, it->pageNumber}, it);
+}
+
 void SimOS::AccessMemoryAddress(Index address) {
     ValidCPU();
-    int pid = cpu;
-    Index page = address / pageSize;
-    ++tick;
-    for (auto& [id, f] : frames) {
-        if (f.pid == pid && f.page == page) {
-            f.last = tick;
-            return;
-        }
+    Page key{cpu, address / pageSize};
+    auto& pages = memory.recent;
+    auto hit = memory.lookup.find(key);
+    if (hit != memory.lookup.end()) {
+        pages.splice(pages.begin(), pages, hit->second);
+        return;
     }
-    ++faults;
-    Index victim = 0;
-    if (frames.size() < capacity) {
-        while (frames.count(victim)) ++victim;
+
+    ++memory.faults;
+    Index frame;
+    if (!memory.freeFrames.empty()) {
+        frame = memory.freeFrames.top();
+        memory.freeFrames.pop();
+    } else if (memory.next < capacity) {
+        frame = memory.next++;
     } else {
-        Index oldest = tick + 1;
-        for (auto& [id, f] : frames) {
-            if (f.last < oldest) {
-                oldest = f.last;
-                victim = id;
-            }
-        }
+        auto victim = pages.back();
+        frame = victim.frameNumber;
+        memory.lookup.erase({victim.PID, victim.pageNumber});
+        pages.pop_back();
     }
-    frames[victim] = {pid, page, tick};
+    pages.push_front({key.second, frame, cpu});
+    memory.lookup.emplace(key, pages.begin());
 }
 
 MemoryUsage SimOS::GetMemory() {
-    MemoryUsage out;
-    for (auto& [id, f] : frames) out.push_back({f.page, id, f.pid});
-    return out;
+    MemoryUsage result(memory.recent.begin(), memory.recent.end());
+    std::sort(result.begin(), result.end(), [](auto& a, auto& b) {
+        return a.frameNumber < b.frameNumber;
+    });
+    return result;
 }
 
 int SimOS::GetCPU() { return cpu; }
