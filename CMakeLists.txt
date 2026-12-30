@@ -29,3 +29,6 @@ if(BUILD_TESTING)
   include(GoogleTest)
   gtest_discover_tests(simos_tests)
 endif()
+
+add_executable(simos_bench benchmark.cpp)
+target_link_libraries(simos_bench PRIVATE simos)
