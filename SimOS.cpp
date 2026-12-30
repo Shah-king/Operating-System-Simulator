@@ -1,8 +1,19 @@
 #include "SimOS.h"
 #include <algorithm>
 
+SimOS::SimOS(int disks) {
+    if (disks < 0) throw std::invalid_argument("Negative disk count");
+    active.resize(disks);
+    queues.resize(disks);
+}
+
 void SimOS::ValidCPU() const {
     if (!cpu) throw std::logic_error("No process is currently using the CPU");
+}
+
+void SimOS::ValidateDisk(int disk) const {
+    if (disk < 0 || static_cast<size_t>(disk) >= active.size())
+        throw std::out_of_range("Invalid disk number");
 }
 
 void SimOS::ScheduleNextProcess() {
@@ -58,8 +69,40 @@ void SimOS::SimWait() {
     ScheduleNextProcess();
 }
 
+void SimOS::DiskReadRequest(int disk, std::string name) {
+    ValidCPU();
+    ValidateDisk(disk);
+    FileReadRequest request{cpu, std::move(name)};
+    if (active[disk].PID) queues[disk].push_back(std::move(request));
+    else active[disk] = std::move(request);
+    processes.at(cpu).state = BLOCKED;
+    cpu = NO_PROCESS;
+    ScheduleNextProcess();
+}
+
+void SimOS::AdvanceDisk(int disk) {
+    auto& q = queues[disk];
+    if (q.empty()) active[disk] = {};
+    else {
+        active[disk] = std::move(q.front());
+        q.pop_front();
+    }
+}
+
+void SimOS::DiskJobCompleted(int disk) {
+    ValidateDisk(disk);
+    int pid = active[disk].PID;
+    if (!pid) return;
+    AdvanceDisk(disk);
+    MakeRunnable(pid);
+}
+
 void SimOS::Cleanup(int pid) {
     std::erase(ready, pid);
+    for (size_t d = 0; d < queues.size(); ++d) {
+        std::erase_if(queues[d], [pid](const auto& r) { return r.PID == pid; });
+        if (active[d].PID == pid) AdvanceDisk(static_cast<int>(d));
+    }
 }
 
 void SimOS::SimExit() {
@@ -93,3 +136,13 @@ void SimOS::SimExit() {
 
 int SimOS::GetCPU() { return cpu; }
 std::deque<int> SimOS::GetReadyQueue() { return ready; }
+
+FileReadRequest SimOS::GetDisk(int disk) {
+    ValidateDisk(disk);
+    return active[disk];
+}
+
+std::deque<FileReadRequest> SimOS::GetDiskQueue(int disk) {
+    ValidateDisk(disk);
+    return queues[disk];
+}
